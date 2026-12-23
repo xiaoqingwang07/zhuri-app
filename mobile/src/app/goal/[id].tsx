@@ -192,12 +192,14 @@ export default function GoalDetailScreen() {
         {/* 顶部栏 */}
         <View style={styles.topBar}>
           <PressableScale
+            accessibilityLabel="返回"
             onPress={() => router.back()}
             style={[styles.iconButton, { backgroundColor: colors.card }]}
           >
             <Ionicons name="arrow-back" size={22} color={colors.text} />
           </PressableScale>
           <PressableScale
+            accessibilityLabel="删除目标"
             onPress={handleDelete}
             style={[styles.iconButton, { backgroundColor: colors.card }]}
           >

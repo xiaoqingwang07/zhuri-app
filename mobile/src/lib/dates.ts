@@ -37,3 +37,18 @@ const WEEKDAYS = ["日", "一", "二", "三", "四", "五", "六"];
 export function weekdayName(dateStr: string): string {
   return `周${WEEKDAYS[parseDate(dateStr).getDay()]}`;
 }
+
+/** 晚于这个钟点的催促只会打扰睡觉 */
+const LATEST_NUDGE_HOUR = 23;
+
+/** 今天剩下的催促时间：从设定钟点起递进，设定钟点已过就从 5 分钟后起，23:00 之后不发 */
+export function todayNudgeTimes(now: Date, hour: number, offsetsMin: number[]): Date[] {
+  const first = new Date(now);
+  first.setHours(hour, 0, 0, 0);
+  const base = first.getTime() > now.getTime() ? first.getTime() : now.getTime() + 5 * 60 * 1000;
+  const latest = new Date(now);
+  latest.setHours(Math.max(hour, LATEST_NUDGE_HOUR), 0, 0, 0);
+  return offsetsMin
+    .map((offset) => new Date(base + offset * 60 * 1000))
+    .filter((time) => time.getTime() <= latest.getTime());
+}

@@ -3,7 +3,7 @@ import * as Notifications from "expo-notifications";
 import { Platform } from "react-native";
 import { fallbackCoachMessage } from "./ai";
 import { kvGet, kvSet } from "./db";
-import { addDays, parseDate, todayStr } from "./dates";
+import { addDays, parseDate, todayNudgeTimes, todayStr } from "./dates";
 import { goalPhase, pushCopy, SunPhase } from "./sunState";
 import { Goal, PersonaId } from "./types";
 import { nextIncompleteTaskIndex, todayTaskIndex } from "./store";
@@ -137,18 +137,11 @@ export async function rescheduleReminders(
   };
 
   if (unfinishedToday.length > 0) {
-    const firstFire = new Date();
-    firstFire.setHours(hour, 0, 0, 0);
-    const baseTime =
-      firstFire.getTime() > now.getTime()
-        ? firstFire.getTime()
-        : now.getTime() + 5 * 60 * 1000;
-
-    for (const offset of TODAY_NUDGE_OFFSETS_MIN) {
-      const fireDate = new Date(baseTime + offset * 60 * 1000);
+    const fireTimes = todayNudgeTimes(now, hour, TODAY_NUDGE_OFFSETS_MIN);
+    for (const [order, fireDate] of fireTimes.entries()) {
       await Notifications.scheduleNotificationAsync({
         content: {
-          title: offset === 0 ? copy.title : "逐日 · 别让今天断掉",
+          title: order === 0 ? copy.title : "逐日 · 别让今天断掉",
           body: notificationBody(today),
           sound: true,
           ...(attachments ? { attachments } : {}),

@@ -55,12 +55,15 @@ export function PressableScale({
   disabled,
   style,
   haptic,
+  accessibilityLabel,
 }: {
   children: React.ReactNode;
   onPress?: () => void;
   disabled?: boolean;
   style?: StyleProp<ViewStyle>;
   haptic?: "selection" | "light";
+  /** 只有图标、没有文字的按钮必须给 */
+  accessibilityLabel?: string;
 }) {
   const scale = useSharedValue(1);
   const animStyle = useAnimatedStyle(() => ({
@@ -68,6 +71,9 @@ export function PressableScale({
   }));
   return (
     <AnimatedPressable
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel}
+      accessibilityState={{ disabled: !!disabled }}
       onPress={() => {
         if (haptic === "selection") Haptics.selectionAsync().catch(() => {});
         else if (haptic === "light")

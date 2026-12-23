@@ -71,6 +71,26 @@ export async function getOffering(): Promise<PurchasesOffering | null> {
   }
 }
 
+/** 当前 Apple 账号还能享受免费试用的商品 ID；查不到时按不能试用处理，避免空头承诺 */
+export async function getTrialEligibleIds(packages: PurchasesPackage[]): Promise<string[]> {
+  const Purchases = getPurchases();
+  if (!configured || !Purchases) return [];
+  const freeTrialIds = packages
+    .filter((p) => p.product.introPrice?.price === 0)
+    .map((p) => p.product.identifier);
+  if (freeTrialIds.length === 0) return [];
+  try {
+    const result = await Purchases.checkTrialOrIntroductoryPriceEligibility(freeTrialIds);
+    const { INTRO_ELIGIBILITY_STATUS } = Purchases;
+    return freeTrialIds.filter(
+      (id) =>
+        result[id]?.status === INTRO_ELIGIBILITY_STATUS.INTRO_ELIGIBILITY_STATUS_ELIGIBLE
+    );
+  } catch {
+    return [];
+  }
+}
+
 /** 购买订阅包，返回是否成为 Pro */
 export async function purchasePackage(pkg: PurchasesPackage): Promise<boolean> {
   const Purchases = getPurchases();

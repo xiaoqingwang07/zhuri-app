@@ -51,7 +51,7 @@ import { useTheme } from "@/theme/useTheme";
 type Step = "input" | "loading" | "confirm";
 
 const DAY_OPTIONS = [7, 14, 21, 30, 60, 100];
-const MINUTE_OPTIONS = [15, 25, 40, 60];
+const MINUTE_OPTIONS = [15, 30, 45, 60];
 const MIN_DAYS = 3;
 const MAX_DAYS = 365;
 const MIN_MINUTES = 5;
@@ -503,6 +503,7 @@ export default function CreateGoalScreen() {
     >
       <View style={[styles.topBar, { paddingTop: insets.top > 0 ? insets.top : spacing.md }]}>
         <PressableScale
+          accessibilityLabel={step === "confirm" ? "返回" : "关闭"}
           onPress={() => {
             if (step === "confirm") setStep("input");
             else router.dismiss();
@@ -814,7 +815,7 @@ export default function CreateGoalScreen() {
               <Animated.View entering={FadeInDown.delay(90).springify()}>
                 <Card style={styles.analysisCard}>
                   <View style={styles.analysisHeader}>
-                    <View>
+                    <View style={{ flex: 1 }}>
                       <Text style={[styles.analysisKicker, { color: colors.primary }]}>
                         陪练对这个目标的理解
                       </Text>
