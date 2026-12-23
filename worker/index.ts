@@ -17,9 +17,15 @@
  *   3. 拆解结果做专名校验：任务里不出现目标对象的专有名词就是模板话，判不合格并重写一次。
  *
  * 安全：
- *   - 所有 AI 端点按 device-id 每日限流（KV 计数）
+ *   - App token 会随客户端公开，device-id 也能随意伪造，两者都挡不住存心刷接口的人。
+ *     真正兜底的是 quota.ts：按设备、按 IP 限次，再给全站每日模型调用数封顶
+ *   - 所有进入 prompt 的用户输入都限长，避免用超长文本放大单次成本
  *   - 可选 RevenueCat 订阅校验（配置 RC_API_KEY 后启用，Pro 用户享有更高限额）
  */
+
+import { consumeLLMCall, consumeRequest, type QuotaNamespace } from "./quota.ts";
+
+export { QuotaCounter } from "./quota.ts";
 
 declare interface KVNamespace {
   get(key: string): Promise<string | null>;
@@ -34,6 +40,12 @@ interface Env {
   APP_TOKEN?: string;
   /** 可选：RevenueCat secret API key，配置后启用订阅校验 */
   RC_API_KEY?: string;
+  /** 限流计数器（Durable Object），缺失时 AI 端点一律拒绝服务 */
+  QUOTA?: QuotaNamespace;
+  /** 同一 IP 每天的 AI 请求上限；Plus 用户不受此限 */
+  IP_DAILY_LIMIT?: string;
+  /** 全站每天的模型调用上限，设为 0 可立即停用 AI */
+  LLM_DAILY_CALL_LIMIT?: string;
 }
 
 // 用户密钥为 MiniMax Token Plan（sk-cp- 前缀），走官方 OpenAI 兼容端点
@@ -42,6 +54,25 @@ const MODEL = "MiniMax-M3";
 
 const FREE_DAILY_LIMIT = 10;
 const PRO_DAILY_LIMIT = 100;
+const DEFAULT_IP_DAILY_LIMIT = 40;
+const DEFAULT_LLM_DAILY_CALL_LIMIT = 400;
+
+const AI_PATHS = new Set([
+  "/",
+  "/diagnose",
+  "/plan",
+  "/suggest-duration",
+  "/adjust",
+  "/coach",
+  "/review",
+]);
+
+const DEVICE_ID_PATTERN = /^[A-Za-z0-9_-]{8,64}$/;
+const MAX_AI_BODY_BYTES = 256 * 1024;
+const MAX_GOAL_CHARS = 300;
+const MAX_TOTAL_DAYS = 365;
+/** 救援重排的 relaxed 模式会在原计划上再加几天，所以比 MAX_TOTAL_DAYS 宽 */
+const MAX_REMAINING_DAYS = 400;
 
 const ALLOWED_ORIGINS = new Set([
   "https://xiaoqingwang07.github.io",
@@ -414,6 +445,43 @@ const DURATION_SYSTEM_PROMPT = `你是该领域的资深从业者。用户说了
 
 /* ────────────────────────── 工具 ────────────────────────── */
 
+function clip(value: unknown, maxChars: number): string {
+  return String(value ?? "").slice(0, maxChars);
+}
+
+function clipProfile(profile: Record<string, unknown> | null | undefined) {
+  return {
+    dailyMinutes: Math.min(1440, Math.max(1, Number(profile?.dailyMinutes) || 30)),
+    currentLevel: clip(profile?.currentLevel || "beginner", 20),
+    pace: clip(profile?.pace || "steady", 20),
+    weekdayMode: clip(profile?.weekdayMode || "same", 20),
+  };
+}
+
+function isValidDayCount(value: unknown, max: number): boolean {
+  const n = Number(value);
+  return Number.isInteger(n) && n >= 1 && n <= max;
+}
+
+/** 边读边数字节，超限立即中止；Content-Length 可以不带，不能只信它 */
+async function readLimitedBody(request: Request, maxBytes: number): Promise<string | null> {
+  if (!request.body) return "";
+  const reader = request.body.getReader();
+  const decoder = new TextDecoder();
+  let size = 0;
+  let text = "";
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return text + decoder.decode();
+    size += value.byteLength;
+    if (size > maxBytes) {
+      await reader.cancel();
+      return null;
+    }
+    text += decoder.decode(value, { stream: true });
+  }
+}
+
 declare interface ExecutionContext {
   waitUntil(promise: Promise<any>): void;
 }
@@ -485,31 +553,51 @@ function requireAppToken(request: Request, env: Env): Response | null {
   return null;
 }
 
+function limitFrom(value: string | undefined, fallback: number): number {
+  const n = Number(value);
+  return value !== undefined && value.trim() !== "" && Number.isInteger(n) && n >= 0 ? n : fallback;
+}
+
+function llmDailyLimit(env: Env): number {
+  return limitFrom(env.LLM_DAILY_CALL_LIMIT, DEFAULT_LLM_DAILY_CALL_LIMIT);
+}
+
 /** 每日限流：返回 null 表示放行，否则返回错误响应 */
 async function rateLimit(
   env: Env,
   deviceId: string | null,
+  bucket: "ai" | "diagnose",
   request: Request
 ): Promise<Response | null> {
   if (!deviceId) return json({ error: "Missing x-device-id header" }, 400, request);
-
-  const today = new Date().toISOString().split("T")[0];
-  const key = `rl:${deviceId}:${today}`;
-  const count = Number((await env.ZHURI_DB.get(key)) || "0");
+  if (!DEVICE_ID_PATTERN.test(deviceId)) {
+    return json({ error: "Invalid x-device-id header" }, 400, request);
+  }
 
   const pro = await isProUser(env, deviceId);
-  const limit = pro ? PRO_DAILY_LIMIT : FREE_DAILY_LIMIT;
-
-  if (count >= limit) {
-    return json(
-      { error: "今日 AI 次数已达上限，明天再来吧", code: "rate_limited" },
-      429,
-      request
-    );
+  let verdict;
+  try {
+    verdict = await consumeRequest(env.QUOTA, {
+      bucket,
+      deviceId,
+      deviceLimit: pro ? PRO_DAILY_LIMIT : FREE_DAILY_LIMIT,
+      ip: request.headers.get("CF-Connecting-IP") || "unknown",
+      ipLimit: pro ? null : limitFrom(env.IP_DAILY_LIMIT, DEFAULT_IP_DAILY_LIMIT),
+      llmLimit: llmDailyLimit(env),
+    });
+  } catch {
+    // 计数器不可用时宁可停用 AI，也不能放开不限量
+    return json({ error: "AI 服务暂时不可用，请稍后再试", code: "quota_unavailable" }, 503, request);
   }
-  await env.ZHURI_DB.put(key, String(count + 1), { expirationTtl: 172800 });
-  return null;
+
+  if (verdict === "ok") return null;
+  if (verdict === "llm") {
+    return json({ error: LLM_BUDGET_MESSAGE, code: "budget_exhausted" }, 503, request);
+  }
+  return json({ error: "今日 AI 次数已达上限，明天再来吧", code: "rate_limited" }, 429, request);
 }
+
+const LLM_BUDGET_MESSAGE = "今天的 AI 服务名额已用完，明天再来吧";
 
 /** RevenueCat 订阅校验（可选，未配置 RC_API_KEY 时跳过，结果缓存 1 小时） */
 async function isProUser(env: Env, deviceId: string): Promise<boolean> {
@@ -533,7 +621,7 @@ async function isProUser(env: Env, deviceId: string): Promise<boolean> {
   } catch {
     // 校验失败按免费处理
   }
-  await env.ZHURI_DB.put(cacheKey, pro ? "1" : "0", { expirationTtl: 3600 });
+  await env.ZHURI_DB.put(cacheKey, pro ? "1" : "0", { expirationTtl: 3600 }).catch(() => {});
   return pro;
 }
 
@@ -545,6 +633,10 @@ async function callLLM(
   maxTokens = 8192,
   thinking = false
 ): Promise<string> {
+  // 在这里计数而不是按请求估算：一次生成会因重试调用模型 2-5 次，只有这里知道真实次数
+  if (!(await consumeLLMCall(env.QUOTA, llmDailyLimit(env)))) {
+    throw new Error(LLM_BUDGET_MESSAGE);
+  }
   const response = await fetch(LLM_API_URL, {
     method: "POST",
     headers: {
@@ -736,7 +828,7 @@ function extractJSON(content: string): any {
 
 function sanitizeList(value: unknown, fallback: string[]): string[] {
   if (!Array.isArray(value)) return fallback;
-  const list = value.map((item) => String(item || "").trim()).filter(Boolean).slice(0, 5);
+  const list = value.map((item) => clip(item || "", 200).trim()).filter(Boolean).slice(0, 5);
   return list.length > 0 ? list : fallback;
 }
 
@@ -1147,19 +1239,40 @@ export default {
       return json({ error: "API Key not configured" }, 500, request);
     }
 
-    // AI 端点统一限流。/diagnose 是 /plan 的前置步骤，两者合起来才算一次生成，
-    // 所以只在 /plan 计数，否则拆成两步反而让用户的额度掉得快一倍。
-    if (url.pathname !== "/diagnose") {
-      const limited = await rateLimit(env, deviceId, request);
-      if (limited) return limited;
+    if (!AI_PATHS.has(url.pathname)) {
+      return json({ error: "Not found" }, 404, request);
     }
 
+    // 先查格式再计数，格式错误的请求不消耗额度
+    const rawBody = await readLimitedBody(request, MAX_AI_BODY_BYTES);
+    if (rawBody === null) return json({ error: "Payload too large" }, 413, request);
     let body: any;
     try {
-      body = await request.json();
+      body = JSON.parse(rawBody);
     } catch {
       return json({ error: "Invalid JSON body" }, 400, request);
     }
+    if (!body || typeof body !== "object") {
+      return json({ error: "Invalid JSON body" }, 400, request);
+    }
+    if (body.goal) body.goal = clip(body.goal, MAX_GOAL_CHARS);
+    body.profile = clipProfile(body.profile);
+    if (body.totalDays && !isValidDayCount(body.totalDays, MAX_TOTAL_DAYS)) {
+      return json({ error: "Invalid totalDays" }, 400, request);
+    }
+    if (body.remainingDays && !isValidDayCount(body.remainingDays, MAX_REMAINING_DAYS)) {
+      return json({ error: "Invalid remainingDays" }, 400, request);
+    }
+
+    // /diagnose 是 /plan 的前置步骤，两者合起来才算一次生成。它单独计数、上限相同：
+    // 正常用户的额度不会因为拆成两步掉得快一倍，也没人能只刷 /diagnose。
+    const limited = await rateLimit(
+      env,
+      deviceId,
+      url.pathname === "/diagnose" ? "diagnose" : "ai",
+      request
+    );
+    if (limited) return limited;
 
     try {
       // --- 只做诊断（约 20-30 秒），让客户端先有东西可展示 ---
@@ -1182,17 +1295,17 @@ export default {
         // 客户端传回的诊断可能缺字段，补齐后再用，避免拆解阶段拿到 undefined
         const safeAnalysis: Diagnosis = {
           domainKey: normalizeDomainKey(analysis.domainKey),
-          domain: String(analysis.domain || "综合目标"),
-          subject: String(analysis.subject || goal),
+          domain: clip(analysis.domain || "综合目标", 50),
+          subject: clip(analysis.subject || goal, MAX_GOAL_CHARS),
           knownSubject: analysis.knownSubject !== false,
-          expertiseAngle: String(analysis.expertiseAngle || ""),
+          expertiseAngle: clip(analysis.expertiseAngle, 600),
           successCriteria: sanitizeList(analysis.successCriteria, ["能拿出可检验的阶段成果"]),
           keyMilestones: sanitizeList(analysis.keyMilestones, ["建立基线", "核心推进", "验收复盘"]),
           riskFactors: sanitizeList(analysis.riskFactors, ["中途失去节奏"]),
-          coachStrategy: String(analysis.coachStrategy || ""),
-          feasibilityNote: String(analysis.feasibilityNote || ""),
+          coachStrategy: clip(analysis.coachStrategy, 400),
+          feasibilityNote: clip(analysis.feasibilityNote, 400),
           riskLevel: resolveRisk(analysis.riskLevel, goal).level,
-          riskNote: String(analysis.riskNote || ""),
+          riskNote: clip(analysis.riskNote, 400),
           disclaimer: String(analysis.disclaimer || resolveRisk(analysis.riskLevel, goal).disclaimer),
         };
         return streamJSON(ctx, request, () =>
@@ -1251,7 +1364,7 @@ export default {
                 .slice(0, 5)
                 .map(
                   (f: any, i: number) =>
-                    `${i + 1}. 第${f.day || "?"}天「${f.task || ""}」难度=${f.difficulty || "未知"}，实际${f.actualMinutes || "?"}分钟，卡点=${f.blocker || "无"}，希望明天=${f.preference || "keep"}`
+                    `${i + 1}. 第${Number(f?.day) || "?"}天「${clip(f?.task, 200)}」难度=${clip(f?.difficulty || "未知", 20)}，实际${Number(f?.actualMinutes) || "?"}分钟，卡点=${clip(f?.blocker || "无", 200)}，希望明天=${clip(f?.preference || "keep", 20)}`
                 )
                 .join("\n")}\n请据此调整强度与任务颗粒度。\n`
             : "";
@@ -1259,13 +1372,13 @@ export default {
         const userPrompt =
           `目标：${goal}\n` +
           (isCalibration
-            ? `已完成 ${completedCount || 0} 天，没有落后。校准模式：${rescueMode}。\n`
-            : `已完成 ${completedCount || 0} 天，落后 ${missedCount || 0} 天。\n救援模式：${rescueMode || "steady"}。\n`) +
+            ? `已完成 ${Number(completedCount) || 0} 天，没有落后。校准模式：${rescueMode}。\n`
+            : `已完成 ${Number(completedCount) || 0} 天，落后 ${Number(missedCount) || 0} 天。\n救援模式：${clip(rescueMode || "steady", 20)}。\n`) +
           `用户画像：每天可投入 ${profile?.dailyMinutes || 30} 分钟，基础 ${profile?.currentLevel || "beginner"}，节奏偏好 ${profile?.pace || "steady"}，日程模式 ${profile?.weekdayMode || "same"}。\n` +
           feedbackBlock +
           `未完成的任务清单：\n${remainingTasks
             .slice(0, 120)
-            .map((t: any, i: number) => `${i + 1}. ${t.task}${t.pages ? `（${t.pages}）` : ""}`)
+            .map((t: any, i: number) => `${i + 1}. ${clip(t?.task, 200)}${t?.pages ? `（${clip(t.pages, 100)}）` : ""}`)
             .join("\n")}\n\n` +
           (isCalibration
             ? `请把这 ${remainingDays} 天的计划按 ${rescueMode === "upgrade" ? "加码" : "减负"} 重新校准强度，天数不变，严格返回JSON。`
@@ -1290,8 +1403,8 @@ export default {
         const { persona, goalName, streak, completionRate, missedCount, daysLeft, todayTask } = body;
         const personaPrompt = COACH_PERSONAS[persona] || COACH_PERSONAS.gentle;
         const userPrompt =
-          `用户目标：${goalName}\n今日任务：${todayTask}\n` +
-          `连续打卡：${streak} 天，完成率 ${completionRate}%，落后 ${missedCount} 天，剩余 ${daysLeft} 天。\n` +
+          `用户目标：${clip(goalName, MAX_GOAL_CHARS)}\n今日任务：${clip(todayTask, 200)}\n` +
+          `连续打卡：${Number(streak) || 0} 天，完成率 ${Number(completionRate) || 0}%，落后 ${Number(missedCount) || 0} 天，剩余 ${Number(daysLeft) || 0} 天。\n` +
           `写一句督促用户今天完成任务的话（30字以内，只返回这句话本身，不要引号和解释）。`;
         const content = await callLLM(env, personaPrompt, userPrompt, 0.9, 256);
         return json(
@@ -1309,9 +1422,10 @@ export default {
         }
         const userPrompt =
           `用户本周执行数据：\n${stats
+            .slice(0, 20)
             .map(
               (s: any) =>
-                `目标「${s.name}」：本周完成 ${s.weekCompleted}/${s.weekTotal} 天，当前连续 ${s.streak} 天，总完成率 ${s.totalRate}%`
+                `目标「${clip(s?.name, MAX_GOAL_CHARS)}」：本周完成 ${Number(s?.weekCompleted) || 0}/${Number(s?.weekTotal) || 0} 天，当前连续 ${Number(s?.streak) || 0} 天，总完成率 ${Number(s?.totalRate) || 0}%`
             )
             .join("\n")}\n\n生成本周复盘，严格返回JSON。`;
         const content = await callLLM(
@@ -1329,10 +1443,6 @@ export default {
       if (!goal || !totalDays) {
         return json({ error: "Missing goal or totalDays" }, 400, request);
       }
-      if (Number(totalDays) > 365) {
-        return json({ error: "totalDays too large" }, 400, request);
-      }
-
       // 生成耗时长，走保活流，否则会被 Cloudflare 断连。
       // 单段式那版的「缺 tasks 视为失败」检查已在 buildPlan 内部保留。
       return streamJSON(ctx, request, async () => {

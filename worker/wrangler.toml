@@ -6,9 +6,22 @@ compatibility_date = "2024-01-01"
 binding = "ZHURI_DB"
 id = "12af34f768a143388e7169bf68729945"
 
+# AI 限流计数器。KV 的读写不是原子的，并发请求能绕过限流，所以用 Durable Object
+[[durable_objects.bindings]]
+name = "QUOTA"
+class_name = "QuotaCounter"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["QuotaCounter"]
+
 # 与 mobile/src/lib/config.ts 的 APP_TOKEN 保持一致
 [vars]
 APP_TOKEN = "zhuri_app_token_2026_v1_m3x9k2"
+# 同一 IP 每天最多发起多少次 AI 请求（Plus 用户不受此限）
+IP_DAILY_LIMIT = "40"
+# 全站每天最多调用多少次模型，超出后当天停用 AI；设为 "0" 可立即停用
+LLM_DAILY_CALL_LIMIT = "400"
 
 # Secrets（不要写在这里，用命令设置）：
 #   npx wrangler secret put API_KEY      # MiniMax Token Plan Key（sk-cp- 前缀，必需）
