@@ -815,7 +815,7 @@ export default function CreateGoalScreen() {
               <Animated.View entering={FadeInDown.delay(90).springify()}>
                 <Card style={styles.analysisCard}>
                   <View style={styles.analysisHeader}>
-                    <View>
+                    <View style={{ flex: 1 }}>
                       <Text style={[styles.analysisKicker, { color: colors.primary }]}>
                         陪练对这个目标的理解
                       </Text>
