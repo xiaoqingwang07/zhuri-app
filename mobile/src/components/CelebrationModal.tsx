@@ -156,6 +156,7 @@ export function CelebrationModal({
         </ScrollView>
 
         <PressableScale
+          accessibilityLabel="关闭"
           onPress={onClose}
           style={[styles.close, { top: insets.top + spacing.sm, backgroundColor: colors.card }]}
         >

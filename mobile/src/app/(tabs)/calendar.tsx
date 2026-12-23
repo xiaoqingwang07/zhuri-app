@@ -1,6 +1,7 @@
 import { Ionicons } from "@expo/vector-icons";
 import { Image } from "expo-image";
 import * as Sharing from "expo-sharing";
+import { useRouter } from "expo-router";
 import React, { useCallback, useMemo, useRef, useState } from "react";
 import {
   Alert,
@@ -32,6 +33,7 @@ const WEEKDAY_LABELS = ["一", "二", "三", "四", "五", "六", "日"];
 export default function CalendarScreen() {
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
+  const router = useRouter();
   const { goals, persona } = useGoals();
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [review, setReview] = useState<WeeklyReview | null>(null);
@@ -184,12 +186,20 @@ export default function CalendarScreen() {
               {goals.map((g) => (
                 <Chip
                   key={g.id}
-                  label={g.name.slice(0, 8)}
+                  label={`${g.status === "completed" ? "🏆 " : ""}${g.name.slice(0, 8)}`}
                   active={goal?.id === g.id}
                   onPress={() => setSelectedId(g.id)}
                 />
               ))}
             </View>
+          )}
+
+          {goal && (
+            <Button
+              title={goal.status === "completed" ? "查看成就证书" : "查看目标详情"}
+              variant="secondary"
+              onPress={() => router.push(`/goal/${goal.id}`)}
+            />
           )}
 
           {/* 领先/落后 */}

@@ -14,7 +14,6 @@ import {
   View,
 } from "react-native";
 import Animated, { FadeInDown, ZoomIn } from "react-native-reanimated";
-import { useBottomTabBarHeight } from "@react-navigation/bottom-tabs";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { BadgeModal } from "@/components/BadgeModal";
 import { CelebrationModal } from "@/components/CelebrationModal";
@@ -61,6 +60,15 @@ function difficultyLabel(goal: Goal): string {
 }
 
 const FEEDBACK_MINUTES = [10, 20, 30, 45, 60];
+
+/** 用计划时长顶掉最接近的那个预设，保证打开时总有一项是选中的 */
+function feedbackMinuteOptions(planned: number): number[] {
+  if (FEEDBACK_MINUTES.includes(planned)) return FEEDBACK_MINUTES;
+  const nearest = FEEDBACK_MINUTES.reduce((a, b) =>
+    Math.abs(b - planned) < Math.abs(a - planned) ? b : a
+  );
+  return FEEDBACK_MINUTES.map((m) => (m === nearest ? planned : m));
+}
 const FEEDBACK_DIFFICULTIES: {
   id: CheckInFeedback["difficulty"];
   label: string;
@@ -74,7 +82,6 @@ const FEEDBACK_DIFFICULTIES: {
 export default function TodayScreen() {
   const { colors, gradients, isDark } = useTheme();
   const insets = useSafeAreaInsets();
-  const tabBarHeight = useBottomTabBarHeight();
   const router = useRouter();
   const { activeGoals, goals, checkIn, persona, adjustPlan, updateGoal } = useGoals();
   const [showConfetti, setShowConfetti] = useState(false);
@@ -326,8 +333,7 @@ export default function TodayScreen() {
         contentContainerStyle={{
           paddingTop: insets.top + spacing.md,
           paddingHorizontal: spacing.md,
-          // 有目标时给右下角悬浮按钮让位；空状态没有悬浮按钮，也就不用留
-          paddingBottom: isEmpty ? spacing.lg : spacing.xl + 56,
+          paddingBottom: spacing.lg,
           gap: spacing.md,
           // 空状态内容很少，顶部对齐会在下面留一大片黑，居中才不显得空
           flexGrow: 1,
@@ -414,19 +420,19 @@ export default function TodayScreen() {
 
               <View style={styles.statsStrip}>
                 <View style={[styles.statPill, { backgroundColor: colors.background }]}>
-                  <Text style={[styles.statLabel, { color: colors.textTertiary }]}>DAY</Text>
+                  <Text style={[styles.statLabel, { color: colors.textTertiary }]}>天数</Text>
                   <Text style={[styles.statValue, { color: colors.text }]}>
                     {primaryGoal.currentDay}/{primaryGoal.totalDays}
                   </Text>
                 </View>
                 <View style={[styles.statPill, { backgroundColor: colors.background }]}>
-                  <Text style={[styles.statLabel, { color: colors.textTertiary }]}>STREAK</Text>
+                  <Text style={[styles.statLabel, { color: colors.textTertiary }]}>连续</Text>
                   <Text style={[styles.statValue, { color: colors.text }]}>
                     {primaryGoal.streak} 天
                   </Text>
                 </View>
                 <View style={[styles.statPill, { backgroundColor: colors.background }]}>
-                  <Text style={[styles.statLabel, { color: colors.textTertiary }]}>MODE</Text>
+                  <Text style={[styles.statLabel, { color: colors.textTertiary }]}>强度</Text>
                   <Text style={[styles.statValue, { color: colors.text }]}>
                     {difficultyLabel(primaryGoal)}
                   </Text>
@@ -640,6 +646,7 @@ export default function TodayScreen() {
                         </View>
                         {!completed && (
                           <PressableScale
+                            accessibilityLabel={`完成打卡：${goal.name}`}
                             onPress={() => openFeedback(goal)}
                             style={[styles.quickCheck, { backgroundColor: colors.primary }]}
                           >
@@ -654,6 +661,11 @@ export default function TodayScreen() {
           </View>
         )}
 
+        {/* 放在内容流里而不是悬浮：悬浮按钮会盖住「详情」和督促文案 */}
+        {!isEmpty && (
+          <Button title="+ 添加目标" variant="ghost" onPress={handleAddGoal} />
+        )}
+
         {goals.some((g) => g.status === "completed") && (
           <PressableScale onPress={() => router.push("/calendar")}>
             <Text style={[styles.completedLink, { color: colors.textTertiary }]}>
@@ -662,21 +674,6 @@ export default function TodayScreen() {
           </PressableScale>
         )}
       </ScrollView>
-
-      {/* 悬浮在右下角：拇指最容易够到的位置，也把顶部完全空出来。
-          空状态时卡片里已经有一个明确的大按钮，再放一个加号就是重复。 */}
-      {!isEmpty && (
-        <PressableScale
-          onPress={handleAddGoal}
-          haptic="light"
-          style={[
-            styles.fab,
-            { backgroundColor: colors.primary, bottom: tabBarHeight + spacing.md },
-          ]}
-        >
-          <Ionicons name="add" size={28} color="#FFF" />
-        </PressableScale>
-      )}
 
       {showConfetti && <Confetti onDone={() => setShowConfetti(false)} />}
       <BadgeModal badge={unlockedBadge} onClose={() => setUnlockedBadge(null)} />
@@ -706,6 +703,7 @@ export default function TodayScreen() {
                 </Text>
               </View>
               <PressableScale
+                accessibilityLabel="关闭"
                 onPress={() => setFeedbackGoal(null)}
                 style={[styles.feedbackClose, { backgroundColor: colors.background }]}
               >
@@ -717,7 +715,7 @@ export default function TodayScreen() {
             <View style={styles.quickRow}>
               <Text style={[styles.quickLabel, { color: colors.textTertiary }]}>用时</Text>
               <View style={styles.quickChips}>
-                {FEEDBACK_MINUTES.map((minute) => (
+                {feedbackMinuteOptions(feedbackPlannedMinutes).map((minute) => (
                   <PressableScale
                     key={minute}
                     onPress={() => setFeedbackMinutes(minute)}
@@ -850,6 +848,7 @@ export default function TodayScreen() {
               <View style={styles.proofWrap}>
                 <Image source={{ uri: proofUri }} style={styles.proofImage} contentFit="cover" />
                 <PressableScale
+                  accessibilityLabel="移除照片"
                   onPress={() => {
                     deleteProofPhoto(proofUri);
                     setProofUri(null);
@@ -906,20 +905,6 @@ export default function TodayScreen() {
 }
 
 const styles = StyleSheet.create({
-  fab: {
-    position: "absolute",
-    right: spacing.md,
-    width: 56,
-    height: 56,
-    borderRadius: 28,
-    alignItems: "center",
-    justifyContent: "center",
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.24,
-    shadowRadius: 12,
-    elevation: 8,
-  },
   emptyCard: {
     alignItems: "center",
     gap: spacing.sm,
