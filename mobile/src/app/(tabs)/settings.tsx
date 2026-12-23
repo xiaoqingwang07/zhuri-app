@@ -1,6 +1,6 @@
 import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
-import { useRouter } from "expo-router";
+import { useFocusEffect, useRouter } from "expo-router";
 import React, { useCallback, useState } from "react";
 import {
   Alert,
@@ -23,6 +23,8 @@ import {
   restoreBackupFromCloud,
   syncBackupToCloud,
 } from "@/lib/backup";
+import { hasAIConsent, requestAIConsent, setAIConsent } from "@/lib/aiConsent";
+import { PRIVACY_URL } from "@/lib/config";
 import { isProCached } from "@/lib/entitlements";
 import { restorePurchases } from "@/lib/purchases";
 import { useGoals } from "@/lib/GoalsContext";
@@ -38,7 +40,6 @@ import { PERSONAS } from "@/lib/types";
 import { radius, spacing } from "@/theme/colors";
 import { THEME_OPTIONS, useTheme } from "@/theme/useTheme";
 
-const PRIVACY_URL = "https://xiaoqingwang07.github.io/zhuri-app/privacy.html";
 const TERMS_URL = "https://xiaoqingwang07.github.io/zhuri-app/terms.html";
 const HOUR_OPTIONS = [7, 9, 12, 18, 20, 21, 22];
 
@@ -55,7 +56,20 @@ export default function SettingsScreen() {
   const [importText, setImportText] = useState("");
   const [backupOpen, setBackupOpen] = useState(false);
   const [aboutOpen, setAboutOpen] = useState(false);
+  const [aiOn, setAiOn] = useState(hasAIConsent);
   const pro = isProCached();
+
+  // 同意框可能在别的页面弹过，切回来时要跟上
+  useFocusEffect(useCallback(() => setAiOn(hasAIConsent()), []));
+
+  const handleToggleAI = useCallback(async (value: boolean) => {
+    if (value) {
+      setAiOn((await requestAIConsent()) === "granted");
+    } else {
+      setAIConsent(false);
+      setAiOn(false);
+    }
+  }, []);
 
   const handleToggleReminder = useCallback(
     async (value: boolean) => {
@@ -221,6 +235,24 @@ export default function SettingsScreen() {
             );
           })}
         </View>
+      </View>
+
+      <View>
+        <SectionTitle>AI 功能</SectionTitle>
+        <Card style={{ gap: spacing.sm }}>
+          <View style={styles.row}>
+            <Text style={[styles.rowLabel, { color: colors.text }]}>使用第三方 AI</Text>
+            <Switch
+              accessibilityLabel="使用第三方 AI"
+              value={aiOn}
+              onValueChange={handleToggleAI}
+              trackColor={{ true: colors.primary }}
+            />
+          </View>
+          <Text style={{ fontSize: 13, color: colors.textSecondary, lineHeight: 19 }}>
+            开启后，目标相关内容会发送给 MiniMax 生成计划、督促语和复盘。关闭后计划在手机上生成。
+          </Text>
+        </Card>
       </View>
 
       {/* 提醒 */}

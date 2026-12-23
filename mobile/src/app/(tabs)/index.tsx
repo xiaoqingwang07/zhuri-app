@@ -25,6 +25,7 @@ import { track, trackOnce } from "@/lib/analytics";
 import { assessPace, shouldOfferChallenge } from "@/lib/paceSignal";
 import { deleteProofPhoto, pickProofPhoto } from "@/lib/proofPhoto";
 import { fallbackCoachMessage, generateCoachMessage } from "@/lib/ai";
+import { hasAIConsent, requestAIConsent } from "@/lib/aiConsent";
 import { kvGet, kvSet } from "@/lib/db";
 import { rescheduleReminders } from "@/lib/notifications";
 import { isProCached, maxGoals } from "@/lib/entitlements";
@@ -122,6 +123,8 @@ export default function TodayScreen() {
   }, [goals, persona]);
 
   useEffect(() => {
+    // 没同意就别缓存兜底文案，否则同意之后当天也看不到 AI 督促语
+    if (!hasAIConsent()) return;
     for (const goal of activeGoals) {
       const idx = todayTaskIndex(goal);
       if (idx === -1) continue;
@@ -244,6 +247,7 @@ export default function TodayScreen() {
           {
             text: `确定${verb}`,
             onPress: async () => {
+              if ((await requestAIConsent()) !== "granted") return;
               setCalibrating(true);
               try {
                 track("calibrate_used", { mode });
