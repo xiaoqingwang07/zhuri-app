@@ -15,6 +15,7 @@ import { Button, Card, PressableScale } from "@/components/ui";
 import { track } from "@/lib/analytics";
 import {
   getOffering,
+  getTrialEligibleIds,
   isPurchasesConfigured,
   purchasePackage,
   restorePurchases,
@@ -50,6 +51,7 @@ export default function PaywallScreen() {
   const [packages, setPackages] = useState<PurchasesPackage[]>([]);
   const [selected, setSelected] = useState<PurchasesPackage | null>(null);
   const [purchasing, setPurchasing] = useState(false);
+  const [trialIds, setTrialIds] = useState<string[]>([]);
   const configured = isPurchasesConfigured();
 
   useEffect(() => {
@@ -60,6 +62,7 @@ export default function PaywallScreen() {
         setPackages(pkgs);
         const annual = pkgs.find((p) => p.packageType === "ANNUAL");
         setSelected(annual || pkgs[0] || null);
+        getTrialEligibleIds(pkgs).then(setTrialIds);
       }
     });
   }, []);
@@ -90,6 +93,14 @@ export default function PaywallScreen() {
     if (isPro) router.dismiss();
   }, [router]);
 
+  const trial =
+    selected && trialIds.includes(selected.product.identifier)
+      ? selected.product.introPrice
+      : null;
+  const trialDays = trial
+    ? trial.periodNumberOfUnits * (trial.periodUnit === "WEEK" ? 7 : 1)
+    : 0;
+
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }}>
       <ScrollView
@@ -101,6 +112,7 @@ export default function PaywallScreen() {
         }}
       >
         <PressableScale
+          accessibilityLabel="关闭"
           onPress={() => router.dismiss()}
           style={[styles.closeButton, { backgroundColor: colors.card }]}
         >
@@ -186,7 +198,7 @@ export default function PaywallScreen() {
               内购正在准备中
             </Text>
             <Text style={{ fontSize: 12, color: colors.textSecondary, textAlign: "center" }}>
-              上架 App Store 后开放 Plus（¥12/月 或 ¥68/年，含 7 天免费试用）
+              上架 App Store 后开放 Plus（¥12/月 或 ¥68/年，年度订阅含 7 天免费试用）
             </Text>
           </Card>
         )}
@@ -210,12 +222,12 @@ export default function PaywallScreen() {
           ]}
         >
           <Button
-            title="开启 7 天免费试用"
+            title={trial ? `开启 ${trialDays} 天免费试用` : "订阅 Plus"}
             onPress={handlePurchase}
             loading={purchasing}
           />
           <Text style={[styles.legal, { color: colors.textTertiary }]}>
-            试用期结束后自动续订，可随时在系统设置中取消
+            {trial ? "试用期结束后自动续订" : "订阅自动续订"}，可随时在系统设置中取消
           </Text>
         </View>
       )}
