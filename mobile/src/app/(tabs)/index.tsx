@@ -386,7 +386,7 @@ export default function TodayScreen() {
                   {/* 日期并进问候语这行，顶部就不必单独占一条 */}
                   <View style={styles.kickerRow}>
                     <View style={[styles.liveDot, { backgroundColor: doneToday ? colors.success : colors.primary }]} />
-                    <Text style={[styles.greeting, { color: colors.textSecondary }]} numberOfLines={1}>
+                    <Text style={[styles.greeting, { color: colors.textSecondary }]} numberOfLines={2}>
                       {formatChineseDate(today)} · {greeting()}
                     </Text>
                   </View>
@@ -947,6 +947,7 @@ const styles = StyleSheet.create({
     borderRadius: 4,
   },
   greeting: {
+    flexShrink: 1,
     fontSize: 13,
     fontWeight: "700",
   },
