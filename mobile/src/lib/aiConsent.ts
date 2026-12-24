@@ -7,7 +7,7 @@ const CONSENT_KEY = "ai_consent";
 
 const TITLE = "使用 AI 功能前请确认";
 const MESSAGE =
-  "生成计划、督促语和复盘时，你的目标、任务、完成情况和填写的卡点，会经我们的服务器发送给第三方 AI 服务商 MiniMax 处理。\n\n不同意也能使用，计划改在手机上生成。之后可在「设置」里更改。";
+  "生成计划、督促语和复盘时，你的目标、任务、完成情况和填写的卡点，会经我们的服务器发送给第三方 AI 服务商 DeepSeek 处理。\n\n不同意也能使用，计划改在手机上生成。之后可在「设置」里更改。";
 
 export type ConsentResult = "granted" | "declined" | "cancelled";
 

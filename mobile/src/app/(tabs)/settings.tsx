@@ -250,7 +250,7 @@ export default function SettingsScreen() {
             />
           </View>
           <Text style={{ fontSize: 13, color: colors.textSecondary, lineHeight: 19 }}>
-            开启后，目标相关内容会发送给 MiniMax 生成计划、督促语和复盘。关闭后计划在手机上生成。
+            开启后，目标相关内容会发送给 DeepSeek 生成计划、督促语和复盘。关闭后计划在手机上生成。
           </Text>
         </Card>
       </View>
