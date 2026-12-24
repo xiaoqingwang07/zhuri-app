@@ -26,3 +26,4 @@ LLM_DAILY_CALL_LIMIT = "400"
 # Secrets（不要写在这里，用命令设置）：
 #   npx wrangler secret put API_KEY      # MiniMax Token Plan Key（sk-cp- 前缀，必需）
 #   npx wrangler secret put RC_API_KEY   # RevenueCat secret key（可选，启用订阅校验）
+#   npx wrangler secret put ADMIN_TOKEN  # 查看 /stats、/errors 的密码（可选，不设置则两个接口关闭）

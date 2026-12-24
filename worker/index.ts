@@ -38,6 +38,8 @@ interface Env {
   ZHURI_DB: KVNamespace;
   /** 与 App 端 config.APP_TOKEN 一致，用于挡住随意刷接口 */
   APP_TOKEN?: string;
+  /** 查看统计和错误日志的密钥（secret）。APP_TOKEN 能从安装包里读到，不能用在这里 */
+  ADMIN_TOKEN?: string;
   /** 可选：RevenueCat secret API key，配置后启用订阅校验 */
   RC_API_KEY?: string;
   /** 限流计数器（Durable Object），缺失时 AI 端点一律拒绝服务 */
@@ -553,6 +555,23 @@ function requireAppToken(request: Request, env: Env): Response | null {
   return null;
 }
 
+/** 用 Basic 认证是为了能直接用浏览器打开：用户名随意，密码填 ADMIN_TOKEN。未配置时一律拒绝 */
+function requireAdmin(request: Request, env: Env): Response | null {
+  const [scheme, encoded = ""] = (request.headers.get("Authorization") || "").split(" ");
+  if (env.ADMIN_TOKEN && scheme === "Basic") {
+    try {
+      const decoded = atob(encoded);
+      if (decoded.slice(decoded.indexOf(":") + 1) === env.ADMIN_TOKEN) return null;
+    } catch {
+      // 非法的 base64 按密码错误处理
+    }
+  }
+  return new Response("Unauthorized", {
+    status: 401,
+    headers: { "WWW-Authenticate": 'Basic realm="zhuri-admin"' },
+  });
+}
+
 function limitFrom(value: string | undefined, fallback: number): number {
   const n = Number(value);
   return value !== undefined && value.trim() !== "" && Number.isInteger(n) && n >= 0 ? n : fallback;
@@ -1057,6 +1076,59 @@ function mapTask(t: any, index: number, dailyMinutes: number) {
   };
 }
 
+/* ────────────────────────── 管理接口 ────────────────────────── */
+
+async function readErrors(url: URL, env: Env): Promise<Response> {
+  const days = Math.min(14, Math.max(1, Number(url.searchParams.get("days")) || 3));
+  const out: Record<string, unknown> = {};
+  const now = Date.now();
+  for (let i = 0; i < days; i++) {
+    const d = new Date(now - i * 86400000).toISOString().split("T")[0];
+    const last = await env.ZHURI_DB.get(`errlast:${d}`);
+    if (last) {
+      try {
+        out[d] = JSON.parse(last);
+      } catch {
+        out[d] = last;
+      }
+    }
+  }
+  return json({ days, lastSamples: out });
+}
+
+async function readStats(url: URL, env: Env): Promise<Response> {
+  const days = Math.min(30, Math.max(1, Number(url.searchParams.get("days")) || 7));
+  const names: EventName[] = [
+    "app_open",
+    "onboarding_done",
+    "goal_create_start",
+    "goal_create_success",
+    "goal_create_fallback",
+    "first_checkin",
+    "checkin",
+    "rescue_used",
+    "calibrate_used",
+    "photo_added",
+    "share_used",
+    "goal_completed",
+    "paywall_viewed",
+  ];
+  const out: Record<string, Record<string, number>> = {};
+  const now = Date.now();
+  for (let i = 0; i < days; i++) {
+    const d = new Date(now - i * 86400000).toISOString().split("T")[0];
+    const row: Record<string, number> = {};
+    await Promise.all(
+      names.map(async (n) => {
+        const v = await env.ZHURI_DB.get(`stat:${d}:${n}`);
+        if (v) row[n] = Number(v);
+      })
+    );
+    if (Object.keys(row).length > 0) out[d] = row;
+  }
+  return json({ days, stats: out });
+}
+
 /* ────────────────────────── 主处理 ────────────────────────── */
 
 export default {
@@ -1066,6 +1138,11 @@ export default {
 
     if (request.method === "OPTIONS") {
       return new Response(null, { headers });
+    }
+
+    // 管理接口不认 app token，所以要放在它的检查之前
+    if ((url.pathname === "/errors" || url.pathname === "/stats") && request.method === "GET") {
+      return requireAdmin(request, env) ?? (url.pathname === "/errors" ? readErrors(url, env) : readStats(url, env));
     }
 
     const unauthorized = requireAppToken(request, env);
@@ -1177,59 +1254,6 @@ export default {
       } catch {
         return json({ ok: false }, 200, request);
       }
-    }
-
-    // --- 查看错误 ---
-    if (url.pathname === "/errors" && request.method === "GET") {
-      const days = Math.min(14, Math.max(1, Number(url.searchParams.get("days")) || 3));
-      const out: Record<string, unknown> = {};
-      const now = Date.now();
-      for (let i = 0; i < days; i++) {
-        const d = new Date(now - i * 86400000).toISOString().split("T")[0];
-        const last = await env.ZHURI_DB.get(`errlast:${d}`);
-        if (last) {
-          try {
-            out[d] = JSON.parse(last);
-          } catch {
-            out[d] = last;
-          }
-        }
-      }
-      return json({ days, lastSamples: out }, 200, request);
-    }
-
-    // --- 查看统计（带 token 即可，方便自己用浏览器看漏斗） ---
-    if (url.pathname === "/stats" && request.method === "GET") {
-      const days = Math.min(30, Math.max(1, Number(url.searchParams.get("days")) || 7));
-      const names: EventName[] = [
-        "app_open",
-        "onboarding_done",
-        "goal_create_start",
-        "goal_create_success",
-        "goal_create_fallback",
-        "first_checkin",
-        "checkin",
-        "rescue_used",
-        "calibrate_used",
-        "photo_added",
-        "share_used",
-        "goal_completed",
-        "paywall_viewed",
-      ];
-      const out: Record<string, Record<string, number>> = {};
-      const now = Date.now();
-      for (let i = 0; i < days; i++) {
-        const d = new Date(now - i * 86400000).toISOString().split("T")[0];
-        const row: Record<string, number> = {};
-        await Promise.all(
-          names.map(async (n) => {
-            const v = await env.ZHURI_DB.get(`stat:${d}:${n}`);
-            if (v) row[n] = Number(v);
-          })
-        );
-        if (Object.keys(row).length > 0) out[d] = row;
-      }
-      return json({ days, stats: out }, 200, request);
     }
 
     if (request.method !== "POST") {
