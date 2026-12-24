@@ -113,6 +113,12 @@ Worker secret 不写入仓库，需要在 Cloudflare 中配置：
 npx wrangler secret put API_KEY
 ```
 
+统计（`/stats`）和错误日志（`/errors`）需要单独的管理密钥。不设置时两个接口保持关闭；设置后用浏览器打开，用户名随意，密码填这个密钥：
+
+```bash
+npx wrangler secret put ADMIN_TOKEN
+```
+
 App token 会随客户端公开，设备 ID 也可以伪造，所以 AI 费用靠服务端限流控制（每天 UTC 0 点，即北京时间 8 点重置）：
 
 | 限制 | 默认值 | 在哪里改 |
@@ -123,10 +129,10 @@ App token 会随客户端公开，设备 ID 也可以伪造，所以 AI 费用�
 
 `worker/eval` 跑一遍约 35 次请求，同样受这些限制；一天要跑多遍时，用 `--url` 指向本地 `wrangler dev` 并调高本地上限。
 
-限流测试：
+Worker 测试（限流和管理接口鉴权）：
 
 ```bash
-node --test worker/test/quota.test.ts
+node --test worker/test/*.test.ts
 ```
 
 ## 质量评测
