@@ -4,7 +4,7 @@ const WORKER_URL = "https://zhuri-ai-proxy.xiaoqingwang07.workers.dev";
 const APP_TOKEN = "zhuri_app_token_2026_v1_m3x9k2";
 const DEVICE_ID_KEY = "zhuri_device_id";
 const CUSTOM_API_KEY_STORAGE = "zhuri_custom_api_key";
-const MINIMAX_API_URL = "https://api.minimaxi.com/v1/chat/completions";
+const DEEPSEEK_API_URL = "https://api.deepseek.com/chat/completions";
 
 const SYSTEM_PROMPT = `你是目标拆解教练。用户会给你一个目标和天数，你要生成最合理的每日任务计划。
 
@@ -67,19 +67,21 @@ export async function generateTasksWithAI(
 
   if (customKey) {
     // P1-1: Use user's own API key directly (bypass worker proxy)
-    const response = await fetch(MINIMAX_API_URL, {
+    const response = await fetch(DEEPSEEK_API_URL, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         Authorization: `Bearer ${customKey}`,
       },
       body: JSON.stringify({
-        model: "MiniMax-M3",
+        model: "deepseek-v4-pro",
         messages: [
           { role: "system", content: SYSTEM_PROMPT },
           { role: "user", content: `目标：${goal}\n总天数：${totalDays}天\n\n根据这个目标，生成${totalDays}天的每日任务计划，严格返回JSON。` },
         ],
         temperature: 0.7,
+        // DeepSeek 默认开启思考，这里关掉，免得网页版等太久
+        thinking: { type: "disabled" },
       }),
       signal,
     });

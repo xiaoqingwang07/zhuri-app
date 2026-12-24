@@ -76,7 +76,7 @@ Plus 当前已交付：
 
 - **Mobile**：Expo SDK 54、React Native、expo-router、TypeScript
 - **Local storage**：SQLite / KV wrapper
-- **AI proxy**：Cloudflare Worker + MiniMax OpenAI-compatible API
+- **AI proxy**：Cloudflare Worker + DeepSeek OpenAI-compatible API
 - **Payments**：RevenueCat wrapper，当前未配置上线 key
 - **Notifications**：expo-notifications，本地提醒滑动窗口
 

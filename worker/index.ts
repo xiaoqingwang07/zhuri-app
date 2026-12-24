@@ -50,9 +50,9 @@ interface Env {
   LLM_DAILY_CALL_LIMIT?: string;
 }
 
-// 用户密钥为 MiniMax Token Plan（sk-cp- 前缀），走官方 OpenAI 兼容端点
-const LLM_API_URL = "https://api.minimaxi.com/v1/chat/completions";
-const MODEL = "MiniMax-M3";
+// DeepSeek 官方 OpenAI 兼容端点
+const LLM_API_URL = "https://api.deepseek.com/chat/completions";
+const MODEL = "deepseek-v4-pro";
 
 const FREE_DAILY_LIMIT = 10;
 const PRO_DAILY_LIMIT = 100;
@@ -669,9 +669,10 @@ async function callLLM(
         { role: "user", content: userPrompt },
       ],
       temperature,
-      max_tokens: maxTokens,
-      // MiniMax-M3 只接受 adaptive / disabled；adaptive 让模型自行决定是否深想
-      thinking: { type: thinking ? "adaptive" : "disabled" },
+      // 思考内容也计入 max_tokens，开思考时多留一截，免得正文被截断
+      max_tokens: thinking ? maxTokens + 8192 : maxTokens,
+      // DeepSeek 默认开思考；这里必须显式写出，否则拆解和短文案也会先思考，又慢又容易超长
+      thinking: { type: thinking ? "enabled" : "disabled" },
     }),
   });
   if (!response.ok) {
