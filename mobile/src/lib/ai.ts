@@ -1,3 +1,4 @@
+import { hasAIConsent } from "./aiConsent";
 import { APP_TOKEN, WORKER_URL } from "./config";
 import { addDays, todayStr } from "./dates";
 import { buildFallbackGoalAnalysis, enrichTaskWithDomainContext } from "./domainCoach";
@@ -29,6 +30,8 @@ async function callWorker<T>(
   body: unknown,
   timeoutMs: number = TIMEOUT_MS
 ): Promise<T> {
+  // 唯一的出口：没有同意就一个字节都不发给第三方 AI
+  if (!hasAIConsent()) throw new Error("未同意使用 AI");
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -215,16 +218,19 @@ export async function generateTasksWithFallback(
   profile: GoalProfile = DEFAULT_GOAL_PROFILE,
   persona?: PersonaId
 ): Promise<PlanGenerationResult> {
+  const local = (): PlanGenerationResult => ({
+    tasks: generateDefaultTasks(totalDays, goal, profile),
+    usedAI: false,
+    analysis: buildFallbackGoalAnalysis(goal, profile),
+  });
+  // 用户自己选了不用 AI，不算事故，不上报
+  if (!hasAIConsent()) return local();
   try {
     return await generateTasksWithAI(goal, totalDays, profile, persona);
   } catch (err) {
     // 降级到本地模板意味着用户拿到的是通才计划，这是产品质量事故，必须能被看见
     void reportError(err, `plan_fallback_${totalDays}d`);
-    return {
-      tasks: generateDefaultTasks(totalDays, goal, profile),
-      usedAI: false,
-      analysis: buildFallbackGoalAnalysis(goal, profile),
-    };
+    return local();
   }
 }
 

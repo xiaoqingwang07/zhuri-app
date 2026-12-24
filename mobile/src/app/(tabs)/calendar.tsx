@@ -21,6 +21,7 @@ import {
 } from "@/components/FootprintCard";
 import { Button, Card, Chip, PressableScale, SectionTitle } from "@/components/ui";
 import { generateWeeklyReview, WeeklyReview } from "@/lib/ai";
+import { requestAIConsent } from "@/lib/aiConsent";
 import { track } from "@/lib/analytics";
 import { kvGet, kvSet } from "@/lib/db";
 import { useGoals } from "@/lib/GoalsContext";
@@ -149,6 +150,7 @@ export default function CalendarScreen() {
       setReview(JSON.parse(cached));
       return;
     }
+    if ((await requestAIConsent()) !== "granted") return;
     setReviewing(true);
     try {
       const result = await generateWeeklyReview(goals, persona);

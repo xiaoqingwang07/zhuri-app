@@ -33,6 +33,7 @@ import {
   planFromDiagnosis,
   suggestDuration,
 } from "@/lib/ai";
+import { hasDeclinedAI, requestAIConsent } from "@/lib/aiConsent";
 import { track } from "@/lib/analytics";
 import { consumeAIQuota, isProCached, remainingAIQuota } from "@/lib/entitlements";
 import { evaluateGoalFeasibility } from "@/lib/feasibility";
@@ -336,6 +337,7 @@ export default function CreateGoalScreen() {
       Alert.alert("先说出目标", "陪练要先知道你想做什么,才能判断需要多久。");
       return;
     }
+    if ((await requestAIConsent()) !== "granted") return;
     setSuggesting(true);
     try {
       const result = await suggestDuration(goal, profile);
@@ -443,6 +445,12 @@ export default function CreateGoalScreen() {
     }
 
     generatingRef.current = true;
+    // 拒绝过就直接走本地计划，不在每次生成时追问
+    const consent = hasDeclinedAI() ? "declined" : await requestAIConsent();
+    if (consent === "cancelled") {
+      generatingRef.current = false;
+      return;
+    }
     setGoalAnalysis(null);
     setStep("loading");
     track("goal_create_start", { days });
@@ -450,6 +458,7 @@ export default function CreateGoalScreen() {
       // 两幕式：诊断先回来就立刻展示，用户不必对着空屏等满一分钟
       let result;
       try {
+        if (consent !== "granted") throw new Error("local plan");
         const analysis = await diagnoseGoal(goal, days, profile);
         setGoalAnalysis(analysis);
         Haptics.selectionAsync().catch(() => {});

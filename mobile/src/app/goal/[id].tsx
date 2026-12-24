@@ -20,6 +20,7 @@ import { Button, Card, PressableScale, ProgressBar, SectionTitle } from "@/compo
 import { RescueMode } from "@/lib/ai";
 import { track } from "@/lib/analytics";
 import { isProCached } from "@/lib/entitlements";
+import { requestAIConsent } from "@/lib/aiConsent";
 import { useGoals } from "@/lib/GoalsContext";
 import { todayStr } from "@/lib/dates";
 import { completionRate, missedDays } from "@/lib/store";
@@ -74,6 +75,7 @@ export default function GoalDetailScreen() {
 
   const handleAdjust = async (mode: RescueMode = "steady") => {
     if (!goal) return;
+    if ((await requestAIConsent()) !== "granted") return;
     setAdjusting(true);
     track("rescue_used", { mode, missed });
     try {
